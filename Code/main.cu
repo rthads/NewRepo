@@ -1,9 +1,11 @@
 #include <fstream>
 #include <cstdio>
-#include "stb_image_write.h"
 #include <cuda_runtime.h>
 
-__global__ void mandelbrot1(int width, int height, int maxIter, int* output)
+#define STB_IMAGE_WRITE_IMPLEMENTATION
+#include "stb_image_write.h"
+
+/* __global__ void mandelbrot1(int width, int height, int maxIter, int* output)
 {
     //determine which pixel this thread is responsible for
     int x = blockIdx.x * blockDim.x + threadIdx.x;
@@ -34,17 +36,20 @@ __global__ void mandelbrot1(int width, int height, int maxIter, int* output)
     }
 
     output[y*width + x] = iterations;
-}
+} */
 
 __global__ void mandelbrot2(int width, int height, int maxIter, int* output, int* nextPixel)
 {
     //built in lock and unlock for adding in CUDA
     int pixel = atomicAdd(nextPixel, 1);
 
-
     while (pixel < width * height){
+        //check point for larger - to prove the calculations are still happening
+        if(pixel % width == 0 && pixel / width % 1000 == 0)
+            printf("Row: %d\n", pixel/width);
+
         int x = pixel % width;
-        int y = pixel / height;
+        int y = pixel / width;
 
         float cR = (x - width / 2.0f) * 4.0f / width;
         float cI = (y - height / 2.0f) * 4.0f / width;
@@ -85,10 +90,10 @@ __global__ void coloring(int width, int height, int maxIter, int* iterations, un
             output[pixel * 3 + 2] = 0;
         }
         else{
-            //calculations for blue to purple gradient (0,0,255) - (128,0,255)
-            output[pixel * 3] = (unsigned char)(128.0f * ((float)iter / maxIter));
-            output[pixel * 3 + 1] = 0;
-            output[pixel * 3 + 2]  = 255;
+            //general coloring formula
+            output[pixel * 3] = iter % 256;
+            output[pixel * 3 + 1] = (iter * 5) % 256;
+            output[pixel * 3 + 2]  = (iter * 10) % 256;
         }
 
         pixel = atomicAdd(nextPixel, 1);
@@ -98,16 +103,16 @@ __global__ void coloring(int width, int height, int maxIter, int* iterations, un
 int main()
 {
     //Image dimensions
-    int width = 640;
-    int height = 480;
-    int maxIterations = 256;
+    int width = 12000;
+    int height = 9000;
+    int maxIterations = 10000;
 
-    int nextpixel = 0;
 
     //GPU memory
     int* gpu_iterations;
+    int* gpu_nextpixel;
     cudaMalloc(&gpu_iterations, width * height * sizeof(int));
-    cudeMalloc(&gpu_nextpixel, sizeof(int));
+    cudaMalloc(&gpu_nextpixel, sizeof(int));
     cudaMemset(gpu_nextpixel, 0, sizeof(int));
 
     //4 threads for x, 4 threads for y (16 total) - makes it easier to identify threads via index
@@ -118,25 +123,36 @@ int main()
     //will likely remove and change
     //dim3 blocksPerGrid((width+threadsPerBlock.x - 1) / threadsPerBlock.x, (height + threadsPerBlock.y - 1) / threadsPerBlock.y);
     
-
+    //printf("Before first kernel\n");
     //launch kernel
     //mandelbrot1<<<blocksPerGrid, threadsPerBlock>>>(width, height, maxIterations, gpu_iterations);
-    mandelbrot2<<<1, 16>>>(width, height, maxIterations, gpu_iterations); // rewrite so threads check multiple pixels
+    mandelbrot2<<<1, 64>>>(width, height, maxIterations, gpu_iterations, gpu_nextpixel); // rewrite so threads check multiple pixels
     cudaDeviceSynchronize();
+
+    //printf("After first kernel\n");
 
     //convert iterations into color - RGB so width * height * 3
     unsigned char* gpu_image; //unsigned char has values 0-255
     cudaMalloc(&gpu_image, width * height * 3 * sizeof(unsigned char));
     cudaMemset(gpu_nextpixel, 0, sizeof(int));
 
-    coloring<<<1,16>>>(width, height, maxIterations, gpu_iterations, gpu_image, gpu_nextpixel);
+    coloring<<<1,64>>>(width, height, maxIterations, gpu_iterations, gpu_image, gpu_nextpixel);
     cudaDeviceSynchronize();
+
+    //printf("After second kernel\n");
 
     unsigned char* image = new unsigned char[width * height * 3];
     cudaMemcpy(image, gpu_image, width * height * 3 * sizeof(unsigned char), cudaMemcpyDeviceToHost);
 
+    //printf("Memory into CPU\n");
+
+
     if(!stbi_write_png("mandelbrot.png", width, height, 3, image, width * 3))
     {
-        printf("Failed to print\n");
+        printf("Failed to print image\n");
+    }
+    else
+    {
+        printf("Printed image\n");
     }
 }
