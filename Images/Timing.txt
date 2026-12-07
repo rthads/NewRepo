@@ -1,0 +1,5 @@
+threads: 1/16/32/64
+10000 iterations:
+800x600_10000 -  10sec/1sec/.6sec/.5sec
+3200x2400_10000 - 155sec/11sec/6sec/3.5sec
+12000x9000_10000 - 2094sec/148sec/79sec/44sec
