@@ -5,9 +5,16 @@
 #define STB_IMAGE_WRITE_IMPLEMENTATION
 #include "stb_image_write.h"
 
+//Compile: nvcc main.cu
+//Run: ./a.out
+
+/*Note: Section of code are commented out, these sections were for illustrating another way of doing the calulations,
+      However, the method didn't allow for precise control over the number of threads, so it was removed from use.
+*/
+
 /* __global__ void mandelbrot1(int width, int height, int maxIter, int* output)
 {
-    //determine which pixel this thread is responsible for
+    //determine which pixel this thread is responsible for - 1 thread per pixel
     int x = blockIdx.x * blockDim.x + threadIdx.x;
     int y = blockIdx.y * blockDim.y + threadIdx.y;
 
@@ -44,7 +51,7 @@ __global__ void mandelbrot2(int width, int height, int maxIter, int* output, int
     int pixel = atomicAdd(nextPixel, 1);
 
     while (pixel < width * height){
-        //check point for larger - to prove the calculations are still happening
+        //checkpoint for larger dimensions - to prove the calculations are still happening
         if(pixel % width == 0 && pixel / width % 1000 == 0)
             printf("Row: %d\n", pixel/width);
 
@@ -60,8 +67,19 @@ __global__ void mandelbrot2(int width, int height, int maxIter, int* output, int
 
         int iterations = 0;
 
-    //Perform the iterations
+        /* Mandelbrot Set Explination:
+            Defined by the function: Z(n+1) = Z(n)^2 + C
+            zR and zI are the real and imaginary parts of the complex number Z(n)
+                Z(n) = zR + zI * i
+            cR and cI are the real and imaginary parts of the complex number C
+                C = cR + cI * i
+            
+            The escape condition is Z(n) > 2, which is equivalent to zR^2 + zI^2 > 4
+        */
+
+        //Perform the iterations
         while (zR * zR + zI * zI <= 4.0f && iterations < maxIter){
+
             float newR = zR * zR - zI * zI + cR;
             float newI = 2.0f * zR * zI + cI;
 
@@ -106,6 +124,7 @@ int main()
     int width = 12000;
     int height = 9000;
     int maxIterations = 10000;
+    int threads = 1;
 
 
     //GPU memory
@@ -117,16 +136,15 @@ int main()
 
     //4 threads for x, 4 threads for y (16 total) - makes it easier to identify threads via index
     //dim3 threadsPerBlock(4, 4);
-    
+
     //the plus threadsPerBlock ensures that the division is 'rounded up'
     //this is for seperating the pixels up so each thread only handles 1 pixel
-    //will likely remove and change
     //dim3 blocksPerGrid((width+threadsPerBlock.x - 1) / threadsPerBlock.x, (height + threadsPerBlock.y - 1) / threadsPerBlock.y);
     
-    //printf("Before first kernel\n");
+    //printf("Before first kernel\n");s
     //launch kernel
-    //mandelbrot1<<<blocksPerGrid, threadsPerBlock>>>(width, height, maxIterations, gpu_iterations);
-    mandelbrot2<<<1, 64>>>(width, height, maxIterations, gpu_iterations, gpu_nextpixel); // rewrite so threads check multiple pixels
+    //mandelbrot1<<<blocksPerCall, threadsPerBlock>>>(width, height, maxIterations, gpu_iterations);
+    mandelbrot2<<<1, threads>>>(width, height, maxIterations, gpu_iterations, gpu_nextpixel); // rewrite so threads check multiple pixels
     cudaDeviceSynchronize();
 
     //printf("After first kernel\n");
@@ -136,7 +154,7 @@ int main()
     cudaMalloc(&gpu_image, width * height * 3 * sizeof(unsigned char));
     cudaMemset(gpu_nextpixel, 0, sizeof(int));
 
-    coloring<<<1,64>>>(width, height, maxIterations, gpu_iterations, gpu_image, gpu_nextpixel);
+    coloring<<<1, threads>>>(width, height, maxIterations, gpu_iterations, gpu_image, gpu_nextpixel);
     cudaDeviceSynchronize();
 
     //printf("After second kernel\n");
@@ -146,13 +164,11 @@ int main()
 
     //printf("Memory into CPU\n");
 
-
-    if(!stbi_write_png("mandelbrot.png", width, height, 3, image, width * 3))
-    {
+    //comes from stb_image_write.h - writes the image to a file
+    if(!stbi_write_png("mandelbrot.png", width, height, 3, image, width * 3)){
         printf("Failed to print image\n");
     }
-    else
-    {
+    else{
         printf("Printed image\n");
     }
 }
