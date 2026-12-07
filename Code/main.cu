@@ -44,10 +44,6 @@ __global__ void mandelbrot2(int width, int height, int maxIter, int* output, int
     int pixel = atomicAdd(nextPixel, 1);
 
     while (pixel < width * height){
-        //check point for larger - to prove the calculations are still happening
-        if(pixel % width == 0 && pixel / width % 1000 == 0)
-            printf("Row: %d\n", pixel/width);
-
         int x = pixel % width;
         int y = pixel / width;
 
@@ -115,6 +111,12 @@ int main()
     cudaMalloc(&gpu_nextpixel, sizeof(int));
     cudaMemset(gpu_nextpixel, 0, sizeof(int));
 
+    cudaEvent_t start, afterMandel, afterColor, afterCopy;
+    cudaEventCreate(&start);
+    cudaEventCreate(&afterMandel);
+    cudaEventCreate(&afterColor);
+    cudaEventCreate(&afterCopy);
+
     //4 threads for x, 4 threads for y (16 total) - makes it easier to identify threads via index
     //dim3 threadsPerBlock(4, 4);
     
@@ -126,7 +128,10 @@ int main()
     //printf("Before first kernel\n");
     //launch kernel
     //mandelbrot1<<<blocksPerGrid, threadsPerBlock>>>(width, height, maxIterations, gpu_iterations);
-    mandelbrot2<<<1, 64>>>(width, height, maxIterations, gpu_iterations, gpu_nextpixel); // rewrite so threads check multiple pixels
+
+    cudaEventRecord(start);
+    mandelbrot2<<<1, 64>>>(width, height, maxIterations, gpu_iterations, gpu_nextpixel);
+    cudaEventRecord(afterMandel); 
     cudaDeviceSynchronize();
 
     //printf("After first kernel\n");
@@ -137,15 +142,26 @@ int main()
     cudaMemset(gpu_nextpixel, 0, sizeof(int));
 
     coloring<<<1,64>>>(width, height, maxIterations, gpu_iterations, gpu_image, gpu_nextpixel);
+    cudaEventRecord(afterColor); 
     cudaDeviceSynchronize();
 
     //printf("After second kernel\n");
 
     unsigned char* image = new unsigned char[width * height * 3];
     cudaMemcpy(image, gpu_image, width * height * 3 * sizeof(unsigned char), cudaMemcpyDeviceToHost);
-
+    cudaEventRecord(afterCopy);                     
+    cudaEventSynchronize(afterCopy); 
+    
     //printf("Memory into CPU\n");
-
+    float mandelMs, colorMs, copyMs;                           
+    cudaEventElapsedTime(&mandelMs, start, afterMandel);
+    cudaEventElapsedTime(&colorMs, afterMandel, afterColor);
+    cudaEventElapsedTime(&copyMs, afterColor, afterCopy);
+    printf("Image %dx%d, max iterations %d\n", width, height, maxIterations);
+    printf("Mandelbrot kernel: %.2f ms\n", mandelMs);
+    printf("Coloring kernel:   %.2f ms\n", colorMs);
+    printf("Copy to CPU:       %.2f ms\n", copyMs);
+    printf("Total GPU time:    %.2f ms\n", mandelMs + colorMs + copyMs);
 
     if(!stbi_write_png("mandelbrot.png", width, height, 3, image, width * 3))
     {
@@ -155,4 +171,13 @@ int main()
     {
         printf("Printed image\n");
     }
+
+    cudaEventDestroy(start);
+    cudaEventDestroy(afterMandel);
+    cudaEventDestroy(afterColor);
+    cudaEventDestroy(afterCopy);
+    cudaFree(gpu_iterations);
+    cudaFree(gpu_nextpixel);
+    cudaFree(gpu_image);
+    delete[] image;
 }
