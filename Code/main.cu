@@ -8,7 +8,7 @@
 //Compile: nvcc main.cu
 //Run: ./a.out
 
-/*Note: Section of code are commented out, these sections were for illustrating another way of doing the calulations,
+/*Note: Sections of code are commented out, these sections were for illustrating another way of doing the calulations,
       However, the method didn't allow for precise control over the number of threads, so it was removed from use.
 */
 
@@ -134,6 +134,12 @@ int main()
     cudaMalloc(&gpu_nextpixel, sizeof(int));
     cudaMemset(gpu_nextpixel, 0, sizeof(int));
 
+    cudaEvent_t start, afterMandel, afterColor, afterCopy;
+    cudaEventCreate(&start);
+    cudaEventCreate(&afterMandel);
+    cudaEventCreate(&afterColor);
+    cudaEventCreate(&afterCopy);
+
     //4 threads for x, 4 threads for y (16 total) - makes it easier to identify threads via index
     //dim3 threadsPerBlock(4, 4);
 
@@ -144,7 +150,10 @@ int main()
     //printf("Before first kernel\n");s
     //launch kernel
     //mandelbrot1<<<blocksPerCall, threadsPerBlock>>>(width, height, maxIterations, gpu_iterations);
-    mandelbrot2<<<1, threads>>>(width, height, maxIterations, gpu_iterations, gpu_nextpixel); // rewrite so threads check multiple pixels
+
+    cudaEventRecord(start);
+    mandelbrot2<<<1, 64>>>(width, height, maxIterations, gpu_iterations, gpu_nextpixel);
+    cudaEventRecord(afterMandel); 
     cudaDeviceSynchronize();
 
     //printf("After first kernel\n");
@@ -155,20 +164,42 @@ int main()
     cudaMemset(gpu_nextpixel, 0, sizeof(int));
 
     coloring<<<1, threads>>>(width, height, maxIterations, gpu_iterations, gpu_image, gpu_nextpixel);
+    cudaEventRecord(afterColor); 
     cudaDeviceSynchronize();
 
     //printf("After second kernel\n");
 
     unsigned char* image = new unsigned char[width * height * 3];
     cudaMemcpy(image, gpu_image, width * height * 3 * sizeof(unsigned char), cudaMemcpyDeviceToHost);
-
+    cudaEventRecord(afterCopy);                     
+    cudaEventSynchronize(afterCopy); 
+    
     //printf("Memory into CPU\n");
 
-    //comes from stb_image_write.h - writes the image to a file
+    float mandelMs, colorMs, copyMs;                           
+    cudaEventElapsedTime(&mandelMs, start, afterMandel);
+    cudaEventElapsedTime(&colorMs, afterMandel, afterColor);
+    cudaEventElapsedTime(&copyMs, afterColor, afterCopy);
+    printf("Image %dx%d, max iterations %d\n", width, height, maxIterations);
+    printf("Mandelbrot kernel: %.2f ms\n", mandelMs);
+    printf("Coloring kernel:   %.2f ms\n", colorMs);
+    printf("Copy to CPU:       %.2f ms\n", copyMs);
+    printf("Total GPU time:    %.2f ms\n", mandelMs + colorMs + copyMs);
+
+    //Comes from stb_image_write.h - writes the image to a png file
     if(!stbi_write_png("mandelbrot.png", width, height, 3, image, width * 3)){
         printf("Failed to print image\n");
     }
     else{
         printf("Printed image\n");
     }
+
+    cudaEventDestroy(start);
+    cudaEventDestroy(afterMandel);
+    cudaEventDestroy(afterColor);
+    cudaEventDestroy(afterCopy);
+    cudaFree(gpu_iterations);
+    cudaFree(gpu_nextpixel);
+    cudaFree(gpu_image);
+    delete[] image;
 }
